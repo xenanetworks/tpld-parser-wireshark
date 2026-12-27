@@ -457,16 +457,17 @@ end
 
 -- Dissector main routine - called by Wireshark
 function xtpld_proto.dissector(tvbuf, pktinfo, root)
-    -- Determine FCS length based on Wireshark's Ethernet dissector
+    -- get the reported remaining length of the buffer
+    local pktlen = tvbuf:reported_length_remaining()
+    local caplen = tvbuf:len()
+
+    -- Account for FCS bytes even when they are reported but not captured
     local fcs_len = 0
-    if eth_fcs_field() then
+    if eth_fcs_field() or pktlen - caplen == ETHER_FCS_LEN then
         fcs_len = ETHER_FCS_LEN
     end
 
     local tail_bytes = fcs_len + default_settings.tpld_offset
-
-    -- get the reported remaining length of the buffer
-    local pktlen = tvbuf:reported_length_remaining()
     
     if pktlen < (MIN_TPLD_LEN + tail_bytes) then
         -- buffer is too small to contain a Xena TPLD - bail out!
@@ -477,7 +478,6 @@ function xtpld_proto.dissector(tvbuf, pktinfo, root)
     local payloadlength = pktlen - (MIN_TPLD_LEN + tail_bytes)
 
     -- bail out if the captured data doesn't fully cover the TPLD
-    local caplen = tvbuf:len()
     if caplen < payloadlength + MIN_TPLD_LEN then
         dprint("captured length", caplen, "too short for TPLD")
         return
@@ -491,6 +491,10 @@ function xtpld_proto.dissector(tvbuf, pktinfo, root)
     
     local firstpacket = bit32.band(bit32.rshift(flagsvalue, 7), 0x01)
     local pichk_enabled = bit32.band(bit32.rshift(flagsvalue, 6), 0x01)
+    if pichk_enabled > 0 and payloadlength < 2 then
+        dprint("payload length", payloadlength, "too short for integrity checksum")
+        return
+    end
     
     -- Calculate expected CRC checksum using Fast CRC algorithm
     local crc_calculated = crc_fast(tpldbuf:bytes(), 12)

@@ -452,16 +452,17 @@ end
 
 -- Dissector main routine - called by Wireshark
 function xutpld_proto.dissector(tvbuf, pktinfo, root)
-    -- Determine FCS length based on Wireshark's Ethernet dissector
+    -- get the reported remaining length of the buffer
+    local pktlen = tvbuf:reported_length_remaining()
+    local caplen = tvbuf:len()
+
+    -- Account for FCS bytes even when they are reported but not captured
     local fcs_len = 0
-    if eth_fcs_field() then
+    if eth_fcs_field() or pktlen - caplen == ETHER_FCS_LEN then
         fcs_len = ETHER_FCS_LEN
     end
 
     local tail_bytes = fcs_len + default_settings.tpld_offset
-
-    -- get the reported remaining length of the buffer
-    local pktlen = tvbuf:reported_length_remaining()
     
     if pktlen < (MIN_TPLD_LEN + tail_bytes) then
         -- buffer is too small to contain a Xena TPLD - bail out!
@@ -472,7 +473,6 @@ function xutpld_proto.dissector(tvbuf, pktinfo, root)
     local payloadlength = pktlen - (MIN_TPLD_LEN + tail_bytes)
 
     -- bail out if the captured data doesn't fully cover the TPLD
-    local caplen = tvbuf:len()
     if caplen < payloadlength + MIN_TPLD_LEN then
         dprint("captured length", caplen, "too short for TPLD")
         return
