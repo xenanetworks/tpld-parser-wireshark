@@ -10,6 +10,12 @@ This plugin lets you view the fields of the "Xena test payload", which is found 
 
 It is unusual for Wireshark to have things stored at the end, and not the beginning, of each packet. So Wireshark will not necessarily show the Xena test payload automatically, since it may ‘collide’ with the forwards-decoding of the packet. You can force the Xena decoding to be used via the “Decode as...” menu. 
 
+When a capture is truncated and FCS metadata is unavailable, the TPLD position
+may be ambiguous. Set the dissector's **FCS position** preference to **FCS
+present** or **FCS absent** to match the capture; the override applies to all
+packets decoded by that dissector. In automatic mode, captured FCS metadata is
+used when available.
+
 ## Install Xena Wireshark Plugin v2
 1. Uninstall the existing ``Xena Wireshark Plugin 1.0`` from your Windows, if you have previously installed it.
 2. Go to `Wireshark Main Window > Help > About Wireshark > Folders > Personal Lua Plugins`, click the blue Location to open plugin folder.
