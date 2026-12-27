@@ -458,7 +458,17 @@ function xutpld_proto.dissector(tvbuf, pktinfo, root)
 
     -- Account for FCS bytes even when they are reported but not captured
     local fcs_len = 0
-    if eth_fcs_field() or pktlen - caplen == ETHER_FCS_LEN then
+    local fcs_detected = eth_fcs_field()
+    local infer_fcs = not fcs_detected and pktlen - caplen == ETHER_FCS_LEN
+    local no_fcs_pos = pktlen - default_settings.tpld_offset - MIN_TPLD_LEN
+    if infer_fcs and no_fcs_pos >= 0 and no_fcs_pos + MIN_TPLD_LEN <= caplen then
+        local candidate = tvbuf:range(no_fcs_pos, MIN_TPLD_LEN)
+        local crc = crc_fast(candidate(1, 4):bytes(), 4)
+        if candidate(5, 1):uint() == bit32.band(crc, 0xFF) then
+            infer_fcs = false
+        end
+    end
+    if fcs_detected or infer_fcs then
         fcs_len = ETHER_FCS_LEN
     end
 
