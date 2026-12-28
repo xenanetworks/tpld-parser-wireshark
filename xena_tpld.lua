@@ -372,8 +372,8 @@ xtpld_proto.prefs.tpld_offset = Pref.uint("Bytes between TPLD and FCS",
 
 xtpld_proto.prefs.fcs_mode = Pref.enum("FCS position", default_settings.fcs_mode,
     "Override Ethernet FCS presence for all packets",
-    { { "auto", "Automatic", 0 }, { "present", "FCS present", 1 },
-      { "absent", "FCS absent", 2 } }, false)
+    { { 0, "auto", "Automatic" }, { 1, "present", "FCS present" },
+      { 2, "absent", "FCS absent" } }, false)
 
                
 -- Register this dissector as a post-dissector so it receives all packets 
