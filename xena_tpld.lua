@@ -341,9 +341,11 @@ local ef_chkvalid       = ProtoExpert.new("xtpld.chkvalid.expert", "Is Valid",
                                 expert.group.CHECKSUM, expert.severity.COMMENT)
 local ef_chkinvalid     = ProtoExpert.new("xtpld.chkinvalid.expert", "Not Valid",
                                 expert.group.CHECKSUM, expert.severity.ERROR)
+local ef_fcs_ambiguous  = ProtoExpert.new("xtpld.fcs_ambiguous.expert", "Ambiguous TPLD position",
+                                expert.group.PROTOCOL, expert.severity.WARN)
 
 -- Register expert fields
-xtpld_proto.experts = { ef_chkvalid, ef_chkinvalid }
+xtpld_proto.experts = { ef_chkvalid, ef_chkinvalid, ef_fcs_ambiguous }
                
 
 -- Preferences
@@ -353,6 +355,7 @@ local default_settings =
     setprotinheader = false,
     decodebadcrc = false,
     tpld_offset = 0,
+    fcs_mode = 0,
 }
 
 xtpld_proto.prefs.setprotinheader = Pref.bool("Show Protocol in Header", 
@@ -366,6 +369,11 @@ xtpld_proto.prefs.decodebadcrc  = Pref.bool("Decode Packets with Bad CRC",
 xtpld_proto.prefs.tpld_offset = Pref.uint("Bytes between TPLD and FCS",
     default_settings.tpld_offset,
     "Number of extra bytes between the TPLD and the Ethernet FCS (use Wireshark's Ethernet preferences to control FCS handling)")
+
+xtpld_proto.prefs.fcs_mode = Pref.enum("FCS position", default_settings.fcs_mode,
+    "Override Ethernet FCS presence for all packets",
+    { { 0, "auto", "Automatic" }, { 1, "present", "FCS present" },
+      { 2, "absent", "FCS absent" } }, false)
 
                
 -- Register this dissector as a post-dissector so it receives all packets 
@@ -453,20 +461,53 @@ function xtpld_proto.prefs_changed()
     default_settings.setprotinheader = xtpld_proto.prefs.setprotinheader
     default_settings.decodebadcrc  = xtpld_proto.prefs.decodebadcrc
     default_settings.tpld_offset = xtpld_proto.prefs.tpld_offset
+    default_settings.fcs_mode = xtpld_proto.prefs.fcs_mode
+end
+
+local function valid_candidate(tvbuf, pos, caplen)
+    if pos < 0 or pos + MIN_TPLD_LEN > caplen then
+        return false
+    end
+    local candidate = tvbuf:range(pos, MIN_TPLD_LEN)
+    local crc = crc_fast(candidate:bytes(), 12)
+    for i = 0, 3 do
+        local crc_byte = bit32.band(bit32.rshift(crc, (3 - i) * 8), 0xFF)
+        local xor_byte = bit32.bxor(bit32.bxor(candidate(i, 1):uint(),
+            candidate(i + 4, 1):uint()), candidate(i + 8, 1):uint())
+        if candidate(12 + i * 2, 1):uint() ~= crc_byte or
+            candidate(13 + i * 2, 1):uint() ~= xor_byte then
+            return false
+        end
+    end
+    return true
 end
 
 -- Dissector main routine - called by Wireshark
 function xtpld_proto.dissector(tvbuf, pktinfo, root)
-    -- Determine FCS length based on Wireshark's Ethernet dissector
+    -- get the reported remaining length of the buffer
+    local pktlen = tvbuf:reported_length_remaining()
+    local caplen = tvbuf:len()
+
     local fcs_len = 0
-    if eth_fcs_field() then
+    if default_settings.fcs_mode == 1 or
+        (default_settings.fcs_mode == 0 and eth_fcs_field()) then
         fcs_len = ETHER_FCS_LEN
+    elseif default_settings.fcs_mode == 0 and pktlen > caplen then
+        local no_fcs_pos = pktlen - default_settings.tpld_offset - MIN_TPLD_LEN
+        local fcs_pos = no_fcs_pos - ETHER_FCS_LEN
+        if fcs_pos >= 0 and fcs_pos + MIN_TPLD_LEN <= caplen then
+            if default_settings.decodebadcrc or
+                valid_candidate(tvbuf, fcs_pos, caplen) or
+                valid_candidate(tvbuf, no_fcs_pos, caplen) then
+                local tree = root:add(xtpld_proto, tvbuf:range(fcs_pos, caplen - fcs_pos))
+                tree:add_proto_expert_info(ef_fcs_ambiguous,
+                    "TPLD position is ambiguous; set the FCS position preference")
+            end
+            return
+        end
     end
 
     local tail_bytes = fcs_len + default_settings.tpld_offset
-
-    -- get the reported remaining length of the buffer
-    local pktlen = tvbuf:reported_length_remaining()
     
     if pktlen < (MIN_TPLD_LEN + tail_bytes) then
         -- buffer is too small to contain a Xena TPLD - bail out!
@@ -477,7 +518,6 @@ function xtpld_proto.dissector(tvbuf, pktinfo, root)
     local payloadlength = pktlen - (MIN_TPLD_LEN + tail_bytes)
 
     -- bail out if the captured data doesn't fully cover the TPLD
-    local caplen = tvbuf:len()
     if caplen < payloadlength + MIN_TPLD_LEN then
         dprint("captured length", caplen, "too short for TPLD")
         return
@@ -491,6 +531,10 @@ function xtpld_proto.dissector(tvbuf, pktinfo, root)
     
     local firstpacket = bit32.band(bit32.rshift(flagsvalue, 7), 0x01)
     local pichk_enabled = bit32.band(bit32.rshift(flagsvalue, 6), 0x01)
+    if pichk_enabled > 0 and payloadlength < 2 then
+        dprint("payload length", payloadlength, "too short for integrity checksum")
+        return
+    end
     
     -- Calculate expected CRC checksum using Fast CRC algorithm
     local crc_calculated = crc_fast(tpldbuf:bytes(), 12)
